@@ -2,7 +2,7 @@
 const configured = Boolean(SUPABASE_URL && SUPABASE_KEY && window.supabase);
 const db = configured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const FREE = ['🎅','🤶','🧝','⛄','🎄','🐨'];
-let user = null, profile = null, avatars = [], owned = [], timer = null, screenNo = 0;
+let user = null, profile = null, avatars = [], owned = [], tester = false, timer = null, screenNo = 0;
 
 const app = document.getElementById('app');
 
@@ -61,6 +61,8 @@ async function refreshUser() {
     avatars = await must(db.from('avatars').select('*').order('price'));
     profile = user ? await must(db.from('profiles').select('*').eq('id', user.id).single()) : null;
     owned = user ? (await must(db.from('owned_avatars').select('emoji'))).map(r => r.emoji) : [];
+    // The database decides who is a tester. Without tester.sql this simply stays false.
+    tester = user ? (await db.rpc('is_tester')).data === true : false;
   } catch (e) { console.error(e); }
   nav();
 }
@@ -214,6 +216,14 @@ function openPack(button) {
     }, 1200);
   }).finally(() => button.disabled = false);
 }
+function testerBox() {
+  const amount = h('input', { type: 'number', value: 1000, min: -1000000, max: 1000000 });
+  return h('div', { className: 'card' }, h('h3', { textContent: '🧪 Tester: add tokens' }), amount,
+    btn('Add tokens', () => attempt(async () => {
+      await rpc('add_test_tokens', { p_amount: Math.trunc(Number(amount.value)) });
+      await refreshUser(); shop();
+    })));
+}
 function shop() {
   const tiles = avatars.map(a => {
     const have = a.price === 0 || owned.includes(a.emoji);
@@ -239,6 +249,7 @@ function shop() {
       say('One new avatar, never a duplicate. Common 60%, Rare 25%, Epic 12%, Legendary 3%. If you own a whole rarity, its chance is shared among the others.'),
       packButton),
     h('div', { className: 'tiles' }, tiles), btn('Back', home));
+  if (tester) app.prepend(testerBox());
 }
 
 // ---------- hosting and joining ----------
