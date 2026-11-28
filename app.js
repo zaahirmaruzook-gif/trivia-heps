@@ -5,6 +5,55 @@ const FREE = ['🎅','🤶','🧝','⛄','🎄','🐨'];
 let user = null, profile = null, avatars = [], owned = [], timer = null, screenNo = 0;
 
 const app = document.getElementById('app');
+
+// ---------- sound (made by the browser, so there are no audio files to upload) ----------
+let audio = null, inGame = false, musicOn = false, note = 0, nextNote = 0;
+try { musicOn = localStorage.getItem('music') === 'on'; } catch (e) {}
+// Browsers only allow sound after the player has clicked or pressed something.
+function unlockAudio() {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return;
+  audio = audio || new Context();
+  if (audio.state === 'suspended') audio.resume();
+}
+addEventListener('pointerdown', unlockAudio);
+addEventListener('keydown', unlockAudio);
+function tone(freq, delay, length, type, volume) {
+  if (!audio) return;
+  const osc = audio.createOscillator(), gain = audio.createGain(), start = audio.currentTime + delay;
+  osc.type = type; osc.frequency.value = freq;
+  gain.gain.setValueAtTime(volume, start);
+  gain.gain.exponentialRampToValueAtTime(0.001, start + length);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(start); osc.stop(start + length);
+}
+function answerSound(correct) {
+  if (correct) [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.25, 'triangle', 0.2));
+  else [220, 165].forEach((f, i) => tone(f, i * 0.18, 0.3, 'sawtooth', 0.12));
+}
+// Jingle Bells chorus (public domain): [pitch, beats]
+const C = 523, D = 587, E = 659, F = 698, G = 784;
+const TUNE = [[E,1],[E,1],[E,2],[E,1],[E,1],[E,2],[E,1],[G,1],[C,1.5],[D,.5],[E,4],
+  [F,1],[F,1],[F,1.5],[F,.5],[F,1],[E,1],[E,1],[E,.5],[E,.5],[E,1],[D,1],[D,1],[E,1],[D,2],[G,2],
+  [E,1],[E,1],[E,2],[E,1],[E,1],[E,2],[E,1],[G,1],[C,1.5],[D,.5],[E,4],
+  [F,1],[F,1],[F,1.5],[F,.5],[F,1],[E,1],[E,1],[E,.5],[E,.5],[G,1],[G,1],[F,1],[D,1],[C,4]];
+setInterval(() => {
+  if (!audio || !musicOn || !inGame || Date.now() < nextNote) return;
+  const [freq, beats] = TUNE[note++ % TUNE.length];
+  tone(freq, 0, beats * 0.24, 'sine', 0.07);
+  nextNote = Date.now() + beats * 240;
+}, 40);
+const musicButton = document.createElement('button');
+musicButton.type = 'button';
+musicButton.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:5;box-shadow:0 2px 8px #0006';
+const labelMusic = () => musicButton.textContent = musicOn ? '🎵 Music on' : '🔇 Music off';
+musicButton.onclick = () => {
+  unlockAudio(); musicOn = !musicOn; note = 0; nextNote = 0; labelMusic();
+  try { localStorage.setItem('music', musicOn ? 'on' : 'off'); } catch (e) {}
+};
+labelMusic();
+document.body.append(musicButton);
+document.body.style.paddingBottom = '80px';
 function h(tag, props, ...kids) {
   const el = Object.assign(document.createElement(tag), props || {});
   el.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
@@ -13,7 +62,7 @@ function h(tag, props, ...kids) {
 const btn = (text, onclick, cls) => h('button', { type: 'button', textContent: text, onclick, className: cls || '' });
 const say = text => h('p', { textContent: text });
 // Every new screen stops the previous screen's timers and polling.
-function screen(...kids) { screenNo++; clearTimeout(timer); app.replaceChildren(...kids.flat().filter(Boolean)); scrollTo(0, 0); }
+function screen(...kids) { screenNo++; inGame = false; clearTimeout(timer); app.replaceChildren(...kids.flat().filter(Boolean)); scrollTo(0, 0); }
 async function must(request) { const { data, error } = await request; if (error) throw error; return data; }
 const rpc = (name, args) => must(db.rpc(name, args));
 async function attempt(fn) { try { await fn(); } catch (e) { alert(e.message || 'Something went wrong'); } }
@@ -111,12 +160,14 @@ function solo(set, i, score) {
     buttons.forEach(b => b.disabled = true);
     buttons[q.answer].className = 'right';
     if (n === q.answer) score++; else buttons[n].className = 'wrong';
+    answerSound(n === q.answer);
     result.textContent = n === q.answer ? 'Correct! 🎉' : 'Not quite.';
     next.hidden = false;
   }));
   screen(h('div', { className: 'status' }, h('span', { textContent: `Question ${i + 1} of ${set.questions.length}` })),
     h('h2', { textContent: q.q }), h('div', { className: 'grid' }, buttons), result,
     h('div', { className: 'row' }, next, btn('Quit', home)));
+  inGame = true;
 }
 
 // ---------- question sets ----------
@@ -227,7 +278,7 @@ function watch(code) {
   screen(say('Loading game…'));
   const mine = screenNo, secret = stored.get('seat:' + code);
   history.replaceState(null, '', '?code=' + encodeURIComponent(code));
-  let last = '', busy = false;
+  let last = '', busy = false, sounded = -1;
   async function tick() {
     if (mine !== screenNo) return;
     clearTimeout(timer);
@@ -254,6 +305,8 @@ function watch(code) {
   }
   function draw(g) {
     const me = g.me, playing = g.status === 'question' || g.status === 'reveal';
+    inGame = g.status !== 'done'; // music plays in the lobby and during questions
+    if (g.status === 'reveal' && me && sounded !== g.index) { sounded = g.index; answerSound(me.choice === g.answer); }
     const parts = [h('div', { className: 'status' }, h('span', { textContent: `${g.title} · ${code}` }),
       h('span', { textContent: g.is_host ? 'Hosting' : me ? 'Playing' : 'Watching' }))];
     if (g.status === 'lobby') {
