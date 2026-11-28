@@ -188,6 +188,32 @@ function editSet(set) {
 }
 
 // ---------- shop ----------
+const rarity = price => price === 0 ? 'Free' : price <= 200 ? 'Common' : price <= 600 ? 'Rare' : price <= 2000 ? 'Epic' : 'Legendary';
+const COLOURS = { Free: '#6a7a70', Common: '#4f6f5f', Rare: '#1f6fc4', Epic: '#8a3fc0', Legendary: '#b86e00' };
+function badge(name) {
+  const el = h('div', { textContent: name });
+  el.style.cssText = `color:${COLOURS[name]};font-weight:700;font-size:13px;margin-bottom:6px`;
+  return el;
+}
+function openPack(button) {
+  button.disabled = true;
+  attempt(async () => {
+    const won = await rpc('open_pack');
+    await refreshUser();
+    screen(h('div', { className: 'center' }, h('h2', { textContent: 'Opening your pack…' }), h('div', { className: 'code', textContent: '🎁' })));
+    const mine = screenNo;
+    timer = setTimeout(() => {
+      if (mine !== screenNo) return;
+      answerSound(true);
+      const face = h('div', { textContent: won.emoji });
+      face.style.fontSize = '96px';
+      screen(h('div', { className: 'center' }, h('h2', { textContent: 'You got a new avatar!' }), face, badge(won.rarity),
+        h('div', { className: 'row' },
+          btn('Use it', () => attempt(async () => { await rpc('set_avatar', { p_emoji: won.emoji }); await refreshUser(); shop(); }), 'primary'),
+          btn('Back to shop', shop))));
+    }, 1200);
+  }).finally(() => button.disabled = false);
+}
 function shop() {
   const tiles = avatars.map(a => {
     const have = a.price === 0 || owned.includes(a.emoji);
@@ -203,10 +229,15 @@ function shop() {
       });
     });
     b.disabled = profile.avatar === a.emoji || locked || (!have && profile.tokens < a.price);
-    return h('div', { className: 'card tile' }, h('div', { className: 'face', textContent: a.emoji }), b);
+    return h('div', { className: 'card tile' }, h('div', { className: 'face', textContent: a.emoji }), badge(rarity(a.price)), b);
   });
+  const packButton = btn('Open a pack', () => openPack(packButton), 'primary');
+  packButton.disabled = profile.tokens < 150 || avatars.every(a => a.price === 0 || owned.includes(a.emoji));
   screen(h('h2', { textContent: 'Avatar shop' }), say(`🪙 ${profile.tokens} tokens · ${profile.games_played} games played`),
     say('Finish live games of 5 or more questions to earn tokens: 10 for playing, plus 5 per correct answer, up to 200 a day.'),
+    h('div', { className: 'card center' }, h('h3', { textContent: '🎁 Avatar pack · 🪙 150' }),
+      say('One new avatar, never a duplicate. Common 60%, Rare 25%, Epic 12%, Legendary 3%. If you own a whole rarity, its chance is shared among the others.'),
+      packButton),
     h('div', { className: 'tiles' }, tiles), btn('Back', home));
 }
 
